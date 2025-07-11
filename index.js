@@ -3,11 +3,36 @@ const cors = require('cors')
 const app = express();
 const port = process.env.PORT || 3000;
 const { MongoClient, ServerApiVersion, ObjectId } = require('mongodb');
+const admin = require('firebase-admin');
 require('dotenv').config()
 
-// middleware
+// Initialize Firebase Admin
+const serviceAccount = require('./firebase-service-account.json');
+
+admin.initializeApp({
+  credential: admin.credential.cert(serviceAccount)
+});
+
+// Middleware
 app.use(cors());
 app.use(express.json());
+
+
+const verifyToken = async (req, res, next) => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return res.status(401).send({ message: 'Unauthorized: Missing Token' });
+  }
+
+  const token = authHeader.split(' ')[1];
+  try {
+    const decoded = await admin.auth().verifyIdToken(token);
+    req.decodedUser = decoded;
+    next();
+  } catch (error) {
+    return res.status(403).send({ message: 'Forbidden: Invalid Token' });
+  }
+};
 
 const uri = `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASS}@cluster0.akopiuj.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0`;
 
@@ -25,7 +50,7 @@ async function run() {
     const artifactsCollection = client.db('artifacts_db').collection('artifacts');
     const likedArtifactsCollection = client.db('artifacts_db').collection('liked_artifacts');
 
-    
+    // 🔍 Public GET
     app.get('/artifacts', async (req, res) => {
       const search = req.query.search || '';
       const query = search ? { name: { $regex: search, $options: 'i' } } : {};
@@ -37,7 +62,6 @@ async function run() {
       }
     });
 
-    
     app.get('/featured-artifacts', async (req, res) => {
       const topLiked = await artifactsCollection.find({})
         .sort({ likeCount: -1 })
@@ -46,30 +70,32 @@ async function run() {
       res.send(topLiked);
     });
 
-    
     app.get('/artifacts/:id', async (req, res) => {
       const id = req.params.id;
       if (!ObjectId.isValid(id)) return res.status(400).send({ message: 'Invalid ID' });
-
       const artifact = await artifactsCollection.findOne({ _id: new ObjectId(id) });
       if (!artifact) return res.status(404).send({ message: 'Artifact not found' });
-
       res.send(artifact);
     });
 
-  
-    app.get('/my-artifacts/:email', async (req, res) => {
-      const email = req.params.email;
+    
+    app.get('/my-artifacts/:email', verifyToken, async (req, res) => {
+      const decodedEmail = req.decodedUser.email;
+      const paramEmail = req.params.email;
+
+      if (decodedEmail !== paramEmail) {
+        return res.status(403).send({ message: 'Forbidden: Email mismatch' });
+      }
+
       try {
-        const result = await artifactsCollection.find({ adderEmail: email }).toArray();
+        const result = await artifactsCollection.find({ adderEmail: paramEmail }).toArray();
         res.send(result);
       } catch (err) {
         res.status(500).send({ message: 'Failed to fetch user artifacts' });
       }
     });
 
-   
-    app.post('/artifacts', async (req, res) => {
+    app.post('/artifacts', verifyToken, async (req, res) => {
       try {
         const artifact = req.body;
         const requiredFields = [
@@ -85,58 +111,52 @@ async function run() {
 
         artifact.likeCount = 0;
         const result = await artifactsCollection.insertOne(artifact);
-        res.status(201).send({
-          message: 'Artifact added successfully!',
-          insertedId: result.insertedId,
-        });
+        res.status(201).send({ message: 'Artifact added successfully!', insertedId: result.insertedId });
       } catch (err) {
         res.status(500).send({ message: 'Failed to add artifact' });
       }
     });
 
-   
-    app.patch('/artifacts/:id', async (req, res) => {
-  const id = req.params.id;
-  const updatedData = req.body;
+    app.patch('/artifacts/:id', verifyToken, async (req, res) => {
+      const id = req.params.id;
+      const updatedData = req.body;
 
-  if (!ObjectId.isValid(id)) {
-    return res.status(400).send({ message: 'Invalid artifact ID' });
-  }
+      if (!ObjectId.isValid(id)) {
+        return res.status(400).send({ message: 'Invalid artifact ID' });
+      }
 
-  try {
-    const existingArtifact = await artifactsCollection.findOne({ _id: new ObjectId(id) });
-    if (!existingArtifact) {
-      return res.status(404).send({ message: 'Artifact not found' });
-    }
+      try {
+        const existingArtifact = await artifactsCollection.findOne({ _id: new ObjectId(id) });
+        if (!existingArtifact) {
+          return res.status(404).send({ message: 'Artifact not found' });
+        }
 
-    const updateFields = {
-      name: updatedData.name,
-      image: updatedData.image,
-      type: updatedData.type,
-      historicalContext: updatedData.historicalContext,
-      createdAt: updatedData.createdAt,
-      discoveredAt: updatedData.discoveredAt,
-      discoveredBy: updatedData.discoveredBy,
-      location: updatedData.location,
-      likeCount: existingArtifact.likeCount || 0,
-      adderName: existingArtifact.adderName,
-      adderEmail: existingArtifact.adderEmail
-    };
+        const updateFields = {
+          name: updatedData.name,
+          image: updatedData.image,
+          type: updatedData.type,
+          historicalContext: updatedData.historicalContext,
+          createdAt: updatedData.createdAt,
+          discoveredAt: updatedData.discoveredAt,
+          discoveredBy: updatedData.discoveredBy,
+          location: updatedData.location,
+          likeCount: existingArtifact.likeCount || 0,
+          adderName: existingArtifact.adderName,
+          adderEmail: existingArtifact.adderEmail
+        };
 
-    const result = await artifactsCollection.updateOne(
-      { _id: new ObjectId(id) },
-      { $set: updateFields }
-    );
+        const result = await artifactsCollection.updateOne(
+          { _id: new ObjectId(id) },
+          { $set: updateFields }
+        );
 
-    res.send({ message: 'Artifact updated successfully', modifiedCount: result.modifiedCount });
-  } catch (error) {
-    console.error('Error updating artifact:', error);
-    res.status(500).send({ message: 'Failed to update artifact' });
-  }
-});
+        res.send({ message: 'Artifact updated successfully', modifiedCount: result.modifiedCount });
+      } catch (error) {
+        res.status(500).send({ message: 'Failed to update artifact' });
+      }
+    });
 
-  
-    app.delete('/artifacts/:id', async (req, res) => {
+    app.delete('/artifacts/:id', verifyToken, async (req, res) => {
       const id = req.params.id;
       if (!ObjectId.isValid(id)) return res.status(400).send({ message: 'Invalid ID' });
 
@@ -148,8 +168,7 @@ async function run() {
       }
     });
 
-    
-    app.patch('/artifacts/:id/like', async (req, res) => {
+    app.patch('/artifacts/:id/like', verifyToken, async (req, res) => {
       const id = req.params.id;
       const { liked } = req.body;
 
@@ -159,8 +178,7 @@ async function run() {
         const artifact = await artifactsCollection.findOne({ _id: new ObjectId(id) });
         if (!artifact) return res.status(404).send({ message: 'Artifact not found' });
 
-        const currentLikes = artifact.likeCount || 0;
-        const newLikeCount = liked ? currentLikes + 1 : Math.max(currentLikes - 1, 0);
+        const newLikeCount = liked ? artifact.likeCount + 1 : Math.max(artifact.likeCount - 1, 0);
 
         const updatedArtifact = await artifactsCollection.findOneAndUpdate(
           { _id: new ObjectId(id) },
@@ -174,31 +192,45 @@ async function run() {
       }
     });
 
+
+
+app.post('/liked-artifacts', verifyToken, async (req, res) => {
+  const likedData = req.body;
+
+  try {
     
-    app.post('/liked-artifacts', async (req, res) => {
-      const likedData = req.body;
-      try {
-        const exists = await likedArtifactsCollection.findOne({
-          artifactId: likedData.artifactId,
-          userEmail: likedData.userEmail,
-        });
+    const artifactObjectId = new ObjectId(likedData.artifactId);
 
-        if (exists) {
-          return res.status(400).send({ message: 'Already liked by this user' });
-        }
-
-        const result = await likedArtifactsCollection.insertOne(likedData);
-        res.send(result);
-      } catch (err) {
-        res.status(500).send({ message: 'Failed to like artifact' });
-      }
+    const exists = await likedArtifactsCollection.findOne({
+      artifactId: artifactObjectId,
+      userEmail: likedData.userEmail,
     });
 
-   
-    app.get('/liked-artifacts/:email', async (req, res) => {
-      const email = req.params.email;
+    if (exists) {
+      return res.status(400).send({ message: 'Already liked by this user' });
+    }
+
+ 
+    likedData.artifactId = artifactObjectId;
+
+    const result = await likedArtifactsCollection.insertOne(likedData);
+    res.send(result);
+  } catch (err) {
+    console.error(err);
+    res.status(500).send({ message: 'Failed to like artifact' });
+  }
+});
+
+    app.get('/liked-artifacts/:email', verifyToken, async (req, res) => {
+      const decodedEmail = req.decodedUser.email;
+      const paramEmail = req.params.email;
+
+      if (decodedEmail !== paramEmail) {
+        return res.status(403).send({ message: 'Forbidden: Email mismatch' });
+      }
+
       try {
-        const likedItems = await likedArtifactsCollection.find({ userEmail: email }).toArray();
+        const likedItems = await likedArtifactsCollection.find({ userEmail: paramEmail }).toArray();
         const ids = likedItems.map(item => new ObjectId(item.artifactId));
         const artifacts = await artifactsCollection.find({ _id: { $in: ids } }).toArray();
         res.send(artifacts);
@@ -207,8 +239,36 @@ async function run() {
       }
     });
 
+
+    app.post('/liked-artifacts/unlike', verifyToken, async (req, res) => {
+  const { artifactId, userEmail } = req.body;
+
+  if (!artifactId || !userEmail) {
+    return res.status(400).send({ message: 'Missing artifactId or userEmail' });
+  }
+
+  const decodedEmail = req.decodedUser?.email;
+
+  if (decodedEmail !== userEmail) {
+    return res.status(403).send({ message: 'Forbidden: Email mismatch' });
+  }
+
+  try {
+    const result = await likedArtifactsCollection.deleteOne({ artifactId, userEmail });
+
+    if (result.deletedCount === 0) {
+      return res.status(404).send({ message: 'No like found to remove' });
+    }
+
+    res.send({ message: 'Unliked successfully', deletedCount: result.deletedCount });
+  } catch (err) {
+    res.status(500).send({ message: 'Failed to unlike artifact' });
+  }
+});
+
+
     await client.db("admin").command({ ping: 1 });
-    console.log("Pinged your deployment. You successfully connected to MongoDB!");
+    console.log("✅ Connected to MongoDB!");
   } finally {
     // await client.close();
   }
@@ -217,8 +277,8 @@ run().catch(console.dir);
 
 app.get('/', (req, res) => {
   res.send('Artifact tracker is Cooking')
-})
+});
 
 app.listen(port, () => {
-  console.log(`Artifact tracker server is running on port ${port}`)
-})
+  console.log(`Artifact tracker server running on port ${port}`);
+});
