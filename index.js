@@ -7,7 +7,7 @@ const { MongoClient, ServerApiVersion, ObjectId } = require('mongodb');
 const admin = require('firebase-admin');
 
 
-// Initialize Firebase Admin
+// Firebase Admin
 const decoded = Buffer.from(process.env.FB_SERVICE_KEY,'base64').toString('utf8')
 const serviceAccount = JSON.parse(decoded);
 
