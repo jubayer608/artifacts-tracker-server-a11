@@ -212,7 +212,6 @@ app.post('/liked-artifacts', verifyToken, async (req, res) => {
       return res.status(400).send({ message: 'Already liked by this user' });
     }
 
- 
     likedData.artifactId = artifactObjectId;
 
     const result = await likedArtifactsCollection.insertOne(likedData);
