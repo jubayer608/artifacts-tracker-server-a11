@@ -1,13 +1,15 @@
+require('dotenv').config()
 const express = require('express')
 const cors = require('cors')
 const app = express();
 const port = process.env.PORT || 3000;
 const { MongoClient, ServerApiVersion, ObjectId } = require('mongodb');
 const admin = require('firebase-admin');
-require('dotenv').config()
+
 
 // Initialize Firebase Admin
-const serviceAccount = require('./firebase-service-account.json');
+const decoded = Buffer.from(process.env.FB_SERVICE_KEY,'base64').toString('utf8')
+const serviceAccount = JSON.parse(decoded);
 
 admin.initializeApp({
   credential: admin.credential.cert(serviceAccount)
@@ -267,8 +269,8 @@ app.post('/liked-artifacts', verifyToken, async (req, res) => {
 });
 
 
-    await client.db("admin").command({ ping: 1 });
-    console.log("✅ Connected to MongoDB!");
+    // await client.db("admin").command({ ping: 1 });
+    // console.log("✅ Connected to MongoDB!");
   } finally {
     // await client.close();
   }
