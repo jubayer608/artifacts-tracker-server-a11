@@ -52,7 +52,7 @@ async function run() {
     const artifactsCollection = client.db('artifacts_db').collection('artifacts');
     const likedArtifactsCollection = client.db('artifacts_db').collection('liked_artifacts');
 
-    //Public GET api
+    //Public GET apis
     app.get('/artifacts', async (req, res) => {
       const search = req.query.search || '';
       const query = search ? { name: { $regex: search, $options: 'i' } } : {};
